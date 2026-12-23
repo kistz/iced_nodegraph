@@ -16,6 +16,7 @@
 //!
 //!     cargo run -p iced_nodegraph --example basic
 
+use iced::advanced::Widget;
 use iced::widget::{checkbox, column, container, slider, text};
 use iced::{Color, Element, Length, Padding, Point, Theme, Vector};
 use iced_nodegraph::prelude::*;
@@ -140,7 +141,7 @@ fn pin_style(
 fn gate<'a>(
     id: usize,
     pos: Point,
-    body: impl Into<Element<'a, Message>>,
+    body: impl Widget<Message, Theme, iced::Renderer> + 'a,
 ) -> Node<'a, usize, usize, Port, Message, iced::Renderer> {
     node(id, pos, container(body).width(150.0)).pin_style(pin_style)
 }
@@ -151,7 +152,7 @@ fn gate<'a>(
 fn framed<'a>(
     title: &'a str,
     header_bg: Color,
-    body: impl Into<Element<'a, Message>>,
+    body: impl Widget<Message, Theme, iced::Renderer> + 'a,
 ) -> Element<'a, Message> {
     let pad = Padding {
         top: 4.0,
@@ -164,7 +165,7 @@ fn framed<'a>(
         container(body).width(Length::Fill).padding(pad),
     ]
     .width(Length::Fill)
-    .into()
+    ._boxed()
 }
 
 impl App {
@@ -323,6 +324,6 @@ impl App {
             );
         }
 
-        ng.into()
+        ng._boxed()
     }
 }

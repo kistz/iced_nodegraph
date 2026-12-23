@@ -20,6 +20,7 @@
 //! ```rust,no_run
 //! use iced_nodegraph::{NodeGraph, PinRef, edge, node, node_graph};
 //! use iced::{Element, Theme, Point, Vector};
+//! use iced::advanced::Widget;
 //! use iced::widget::text;
 //! use iced_wgpu::Renderer;
 //!
@@ -41,7 +42,7 @@
 //!         ng.push_edge(edge!(*from, *to));
 //!     }
 //!
-//!     ng.into()
+//!     ng._boxed()
 //! }
 //! ```
 //!

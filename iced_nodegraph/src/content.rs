@@ -82,16 +82,14 @@ fn section_border_radius(radii: EdgeRadii, position: ContentPosition) -> border:
 ///
 /// # #[derive(Clone)]
 /// # enum Message {}
-/// let flush: iced::widget::Container<'_, Message> =
-///     node_header(text("Title"), Color::from_rgb(0.2, 0.3, 0.4), 5.0);
-/// let asymmetric: iced::widget::Container<'_, Message> =
-///     node_header(text("Title"), Color::BLACK, (4.0, 8.0));
+/// let flush = node_header::<Message>(text("Title"), Color::from_rgb(0.2, 0.3, 0.4), 5.0);
+/// let asymmetric = node_header::<Message>(text("Title"), Color::BLACK, (4.0, 8.0));
 /// ```
 pub fn node_header<'a, Message>(
-    content: impl Into<Element<'a, Message, Theme, Renderer>>,
+    content: impl iced_wgpu::core::Widget<Message, Theme, Renderer> + 'a,
     background: Color,
     radii: impl Into<EdgeRadii>,
-) -> Container<'a, Message, Theme, Renderer>
+) -> Container<'a, Element<'a, Message, Theme, Renderer>, Theme>
 where
     Message: Clone + 'a,
 {
@@ -112,14 +110,13 @@ where
 ///
 /// # #[derive(Clone)]
 /// # enum Message {}
-/// let footer: iced::widget::Container<'_, Message> =
-///     node_footer(text("Footer"), Color::from_rgb(0.15, 0.15, 0.15), 5.0);
+/// let footer = node_footer::<Message>(text("Footer"), Color::from_rgb(0.15, 0.15, 0.15), 5.0);
 /// ```
 pub fn node_footer<'a, Message>(
-    content: impl Into<Element<'a, Message, Theme, Renderer>>,
+    content: impl iced_wgpu::core::Widget<Message, Theme, Renderer> + 'a,
     background: Color,
     radii: impl Into<EdgeRadii>,
-) -> Container<'a, Message, Theme, Renderer>
+) -> Container<'a, Element<'a, Message, Theme, Renderer>, Theme>
 where
     Message: Clone + 'a,
 {
@@ -129,17 +126,17 @@ where
 /// Shared rounded-box section for header/footer: fills `background` and rounds
 /// the corners at `position` to `radii`, at `Length::Fill` width.
 fn node_section<'a, Message>(
-    content: impl Into<Element<'a, Message, Theme, Renderer>>,
+    content: impl iced_wgpu::core::Widget<Message, Theme, Renderer> + 'a,
     background: Color,
     radii: EdgeRadii,
     position: ContentPosition,
-) -> Container<'a, Message, Theme, Renderer>
+) -> Container<'a, Element<'a, Message, Theme, Renderer>, Theme>
 where
     Message: Clone + 'a,
 {
     let radius = section_border_radius(radii, position);
 
-    container(content)
+    container(content._boxed())
         .width(Length::Fill)
         .style(move |_theme: &Theme| container::Style {
             background: Some(background.into()),

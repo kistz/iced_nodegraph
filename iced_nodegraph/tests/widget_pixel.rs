@@ -18,16 +18,20 @@
 
 mod common;
 
+use iced::advanced::renderer::Renderer as _;
 use iced::advanced::widget::{Tree, Widget};
 use iced::advanced::{Layout, layout, mouse, renderer};
 use iced::widget::text;
-use iced::{Color, Element, Length, Point, Rectangle, Size, Theme};
+use iced::{Color, Length, Point, Rectangle, Size, Theme};
 use iced_wgpu::core::renderer::Scale;
 use iced_wgpu::core::shell::{Bus, Shell, Waker};
 use iced_wgpu::core::window::Headless;
 
 use common::shared;
-use iced_nodegraph::{ColorQuad, NodeGraph, NodeStyle, default_node_style, node};
+use iced_nodegraph::{
+    ColorQuad, EdgeStyle, NodeGraph, NodeStyle, PinDirection, PinRef, PinSide, default_edge_style,
+    default_node_style, edge, node, node_pin,
+};
 use iced_wgpu::Renderer;
 use iced_wgpu::graphics::Viewport;
 
@@ -48,20 +52,16 @@ fn render_one_node() -> Option<Vec<[u8; 4]>> {
             Point::new(W as f32 * 0.5 - 40.0, H as f32 * 0.5 - 20.0),
             1.0,
         );
-    graph.push_node(node(
-        0_usize,
-        Point::new(0.0, 0.0),
-        Element::from(text("Hi")),
-    ));
+    graph.push_node(node(0_usize, Point::new(0.0, 0.0), text("Hi")._boxed()));
 
-    let mut tree = Tree::new(&graph as &dyn Widget<(), Theme, Renderer>);
-    tree.diff(&mut graph as &mut dyn Widget<(), Theme, Renderer>);
-    let layout_node = graph.layout(
+    let mut tree = Tree::new(&graph);
+    tree.diff(&mut graph);
+    graph.layout(
         &mut tree,
         &*renderer,
         &layout::Limits::new(Size::ZERO, Size::new(W as f32, H as f32)),
     );
-    let layout = Layout::new(&layout_node);
+    let layout = Layout::new(tree.size);
     let viewport_rect = Rectangle::new(Point::ORIGIN, Size::new(W as f32, H as f32));
 
     // One update syncs the controlled `view()` into the widget camera.
@@ -203,11 +203,10 @@ fn zoomout_grid_missing_nodes_at(scale: f32, frames: u32, cam: Point, zoom: f32)
                 node(
                     id,
                     Point::new(wx, wy),
-                    Element::from(
-                        container(text(""))
-                            .width(Length::Fixed(nw))
-                            .height(Length::Fixed(nh)),
-                    ),
+                    container(text(""))
+                        .width(Length::Fixed(nw))
+                        .height(Length::Fixed(nh))
+                        ._boxed(),
                 )
                 .style(|theme, status| NodeStyle {
                     fill_color: ColorQuad::solid(Color::from_rgb(1.0, 0.0, 0.0)),
@@ -216,14 +215,14 @@ fn zoomout_grid_missing_nodes_at(scale: f32, frames: u32, cam: Point, zoom: f32)
             );
         }
 
-        let mut tree = Tree::new(&graph as &dyn Widget<(), Theme, Renderer>);
-        tree.diff(&mut graph as &mut dyn Widget<(), Theme, Renderer>);
-        let layout_node = graph.layout(
+        let mut tree = Tree::new(&graph);
+        tree.diff(&mut graph);
+        graph.layout(
             &mut tree,
             &*renderer,
             &layout::Limits::new(Size::ZERO, Size::new(GW as f32, GH as f32)),
         );
-        let layout = Layout::new(&layout_node);
+        let layout = Layout::new(tree.size);
 
         let mut bus: Bus<()> = Bus::new();
         let mut shell = Shell::new(&Headless, Waker::noop(), &mut bus);
@@ -375,11 +374,10 @@ fn offscreen_node_does_not_desync_later_nodes() {
             node(
                 id,
                 Point::new(wx, wy),
-                Element::from(
-                    container(text("Xy"))
-                        .width(Length::Fixed(nw))
-                        .height(Length::Fixed(nh)),
-                ),
+                container(text("Xy"))
+                    .width(Length::Fixed(nw))
+                    .height(Length::Fixed(nh))
+                    ._boxed(),
             )
             .style(|theme, status| NodeStyle {
                 fill_color: ColorQuad::solid(Color::from_rgb(0.10, 0.15, 0.55)),
@@ -390,14 +388,14 @@ fn offscreen_node_does_not_desync_later_nodes() {
         );
     }
 
-    let mut tree = Tree::new(&graph as &dyn Widget<(), Theme, Renderer>);
-    tree.diff(&mut graph as &mut dyn Widget<(), Theme, Renderer>);
-    let layout_node = graph.layout(
+    let mut tree = Tree::new(&graph);
+    tree.diff(&mut graph);
+    graph.layout(
         &mut tree,
         &*renderer,
         &layout::Limits::new(Size::ZERO, Size::new(GW as f32, GH as f32)),
     );
-    let layout = Layout::new(&layout_node);
+    let layout = Layout::new(tree.size);
     let viewport_rect = Rectangle::new(Point::ORIGIN, Size::new(GW as f32, GH as f32));
 
     let mut bus: Bus<()> = Bus::new();
@@ -518,23 +516,22 @@ fn render_node_selection(selected: bool) -> Option<Vec<[u8; 4]>> {
         node(
             0_usize,
             Point::new(0.0, 0.0),
-            Element::from(
-                iced::widget::container(text("Node"))
-                    .width(Length::Fixed(160.0))
-                    .height(Length::Fixed(90.0)),
-            ),
+            iced::widget::container(text("Node"))
+                .width(Length::Fixed(160.0))
+                .height(Length::Fixed(90.0))
+                ._boxed(),
         )
         .selected(selected),
     );
 
-    let mut tree = Tree::new(&graph as &dyn Widget<(), Theme, Renderer>);
-    tree.diff(&mut graph as &mut dyn Widget<(), Theme, Renderer>);
-    let layout_node = graph.layout(
+    let mut tree = Tree::new(&graph);
+    tree.diff(&mut graph);
+    graph.layout(
         &mut tree,
         &*renderer,
         &layout::Limits::new(Size::ZERO, Size::new(W as f32, H as f32)),
     );
-    let layout = Layout::new(&layout_node);
+    let layout = Layout::new(tree.size);
     let viewport_rect = Rectangle::new(Point::ORIGIN, Size::new(W as f32, H as f32));
 
     let mut bus: Bus<()> = Bus::new();
@@ -601,13 +598,12 @@ fn render_pin_with(
         node(
             0_usize,
             Point::new(90.0, 70.0),
-            Element::from(
-                iced::widget::container(
-                    node_pin(PinSide::Left, 0_usize, text("")).direction(PinDirection::Output),
-                )
-                .width(Length::Fixed(120.0))
-                .height(Length::Fixed(80.0)),
-            ),
+            iced::widget::container(
+                node_pin(PinSide::Left, 0_usize, text("")).direction(PinDirection::Output),
+            )
+            .width(Length::Fixed(120.0))
+            .height(Length::Fixed(80.0))
+            ._boxed(),
         )
         .pin_style(move |theme, _pin, _peer, status| PinStyle {
             color: Color::from_rgb(1.0, 0.0, 1.0).into(),
@@ -623,14 +619,14 @@ fn render_pin_with(
         }),
     );
 
-    let mut tree = Tree::new(&graph as &dyn Widget<(), Theme, Renderer>);
-    tree.diff(&mut graph as &mut dyn Widget<(), Theme, Renderer>);
-    let layout_node = graph.layout(
+    let mut tree = Tree::new(&graph);
+    tree.diff(&mut graph);
+    graph.layout(
         &mut tree,
         &*renderer,
         &layout::Limits::new(Size::ZERO, Size::new(W as f32, H as f32)),
     );
-    let layout = Layout::new(&layout_node);
+    let layout = Layout::new(tree.size);
     let viewport_rect = Rectangle::new(Point::ORIGIN, Size::new(W as f32, H as f32));
 
     let mut bus: Bus<()> = Bus::new();
@@ -797,4 +793,74 @@ fn an_output_pin_can_be_a_ring() {
         solid > 0.9,
         "an output is solid by its direction, it covers {solid:.2}"
     );
+}
+
+/// Links are drawn on the first frame, before any event reached the graph.
+///
+/// The pins an edge attaches to are read from the layout. While their positions
+/// were stored by `Widget::update`, a graph that had only been laid out drew
+/// its nodes but no links until the mouse moved.
+#[test]
+fn links_are_drawn_before_the_first_event() {
+    let Some(mut guard) = shared() else {
+        eprintln!("no GPU adapter - skipping links_are_drawn_before_the_first_event");
+        return;
+    };
+    let renderer = &mut *guard;
+    const LINK: Color = Color::from_rgb(1.0, 0.0, 1.0);
+
+    let pin_node = |id: usize, x: f32, side, direction| {
+        let pin = node_pin(side, 0_usize, text("p").width(20.0)).direction(direction);
+        node(id, Point::new(x, 100.0), pin)
+    };
+    let mut graph: NodeGraph<'static, usize, usize, (), (), Renderer> = NodeGraph::default()
+        .width(Length::Fixed(W as f32))
+        .height(Length::Fixed(H as f32));
+    graph.push_node(pin_node(0, 40.0, PinSide::Right, PinDirection::Output));
+    graph.push_node(pin_node(1, 240.0, PinSide::Left, PinDirection::Input));
+    graph.push_edge(
+        edge!(PinRef::new(0_usize, 0_usize), PinRef::new(1_usize, 0_usize)).style(
+            |theme, status, _from, _to| EdgeStyle {
+                stroke_color: ColorQuad::solid(LINK),
+                ..default_edge_style(theme, status)
+            },
+        ),
+    );
+
+    let mut tree = Tree::new(&graph);
+    tree.diff(&mut graph);
+    graph.layout(
+        &mut tree,
+        &*renderer,
+        &layout::Limits::new(Size::ZERO, Size::new(W as f32, H as f32)),
+    );
+    let layout = Layout::new(tree.size);
+    renderer.reset(layout.bounds());
+    graph.draw(
+        &tree,
+        renderer,
+        &Theme::Dark,
+        &renderer::Style {
+            text_color: Color::WHITE,
+        },
+        layout,
+        mouse::Cursor::Unavailable,
+        &layout.bounds(),
+    );
+    let pixels = renderer.screenshot(
+        &Viewport::with_physical_size(Size::new(W, H), Scale::default()),
+        Color::TRANSPARENT,
+    );
+
+    // The gap between the two nodes, away from both pins.
+    let crossed = (100..200)
+        .filter(|x| {
+            (0..H).any(|y| {
+                let i = ((y * W + x) * 4) as usize;
+                let [r, g, b] = [pixels[i], pixels[i + 1], pixels[i + 2]];
+                r > 150 && b > 150 && g < 100
+            })
+        })
+        .count();
+    assert_eq!(crossed, 100, "the link must cross the whole gap");
 }

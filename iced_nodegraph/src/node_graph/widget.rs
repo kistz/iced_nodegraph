@@ -43,7 +43,7 @@
 //!   beneath it.
 
 use iced_wgpu::core::{
-    Clipboard, Layout, Shell, layout, mouse, overlay, renderer,
+    Layout, Shell, layout, mouse, overlay, renderer,
     widget::{self, Tree, tree},
 };
 use iced_widget::core::{Element, Event, Length, Point, Rectangle, Size, Theme, Vector, keyboard};
@@ -104,6 +104,15 @@ fn pin_side_direction(side: u32) -> [f32; 2] {
     }
 }
 
+impl<N, P, UI, Message, Renderer, E> widget::Meta for NodeGraph<'_, N, P, UI, Message, Renderer, E>
+where
+    N: NodeId,
+    P: PinId,
+    E: EdgeId,
+    Renderer: iced_wgpu::core::renderer::Renderer,
+{
+}
+
 impl<N, P, UI, Message, Renderer, E> iced_wgpu::core::Widget<Message, Theme, Renderer>
     for NodeGraph<'_, N, P, UI, Message, Renderer, E>
 where
@@ -125,28 +134,17 @@ where
         self.size
     }
 
-    fn layout(
-        &mut self,
-        tree: &mut Tree,
-        renderer: &Renderer,
-        limits: &layout::Limits,
-    ) -> layout::Node {
+    fn layout(&mut self, tree: &mut Tree, renderer: &Renderer, limits: &layout::Limits) {
         let limits = limits.width(self.size.width).height(self.size.height);
         let size = limits.resolve(self.size.width, self.size.height, Size::ZERO);
         // Use loose limits for nodes so they can shrink-to-fit their content
         // This prevents Length::Fill children from expanding to full graph size
         let node_limits = layout::Limits::new(Size::ZERO, Size::INFINITE);
-        let nodes = self
-            .elements_iter_mut()
-            .zip(&mut tree.children)
-            .map(|((position, element), node_tree)| {
-                element
-                    .as_widget_mut()
-                    .layout(node_tree, renderer, &node_limits)
-                    .move_to(position)
-            })
-            .collect();
-        layout::Node::with_children(size, nodes)
+        for ((position, element), node_tree) in self.elements_iter_mut().zip(&mut tree.children) {
+            element.layout(node_tree, renderer, &node_limits);
+            node_tree.translation = Vector::new(position.x, position.y);
+        }
+        tree.size = size;
     }
 
     fn draw(
@@ -155,7 +153,7 @@ where
         renderer: &mut Renderer,
         theme: &Theme,
         style: &renderer::Style,
-        layout: layout::Layout<'_>,
+        layout: layout::Layout,
         cursor: mouse::Cursor,
         viewport: &Rectangle,
     ) {
@@ -181,29 +179,28 @@ where
     fn operate(
         &mut self,
         tree: &mut Tree,
-        layout: Layout<'_>,
+        layout: Layout,
+        viewport: &Rectangle,
         renderer: &Renderer,
         operation: &mut dyn widget::Operation,
     ) {
-        for (((_, element), node_tree), node_layout) in self
+        for ((_, element), (node_layout, node_tree)) in self
             .elements_iter_mut()
-            .zip(&mut tree.children)
-            .zip(layout.children())
+            .zip(layout.iter_mut(&mut tree.children))
         {
-            element
-                .as_widget_mut()
-                .operate(node_tree, node_layout, renderer, operation);
+            element.operate(node_tree, node_layout, viewport, renderer, operation);
         }
     }
 
     fn overlay<'b>(
         &'b mut self,
         tree: &'b mut Tree,
-        layout: Layout<'b>,
+        layout: Layout,
         renderer: &Renderer,
         viewport: &Rectangle,
         _translation: Vector,
-    ) -> Option<overlay::Element<'b, Message, Theme, Renderer>> {
+        window: Size,
+    ) -> Vec<overlay::Element<'b, Message, Theme, Renderer>> {
         // Iced collects pop-out widgets (combo box menus, tooltips, vanilla
         // `menu`) only through `Widget::overlay`. Without forwarding it to the
         // node elements, their underlying widgets draw fine but the pop-out
@@ -216,39 +213,31 @@ where
         // the widget's layout-absolute space; `CameraOverlay` applies the
         // world->screen transform, so the child anchors in that space (zero
         // extra translation) just as it does during draw.
-        let children: Vec<overlay::Element<'b, Message, Theme, Renderer>> = self
-            .nodes
+        let zoom = camera.zoom();
+        let window = Size::new(window.width / zoom, window.height / zoom);
+        self.nodes
             .iter_mut()
             .map(|node| &mut node.element)
-            .zip(&mut tree.children)
-            .zip(layout.children())
-            .filter_map(|((element, node_tree), node_layout)| {
-                element.as_widget_mut().overlay(
+            .zip(layout.iter_mut(&mut tree.children))
+            .flat_map(|(element, (node_layout, node_tree))| {
+                element.overlay(
                     node_tree,
                     node_layout,
                     renderer,
                     viewport,
                     Vector::ZERO,
+                    window,
                 )
             })
-            .collect();
-
-        if children.is_empty() {
-            return None;
-        }
-
-        let content = overlay::Group::with_children(children).overlay();
-        Some(overlay::Element::new(Box::new(CameraOverlay {
-            content,
-            camera,
-        })))
+            .map(|content| overlay::Element::new(Box::new(CameraOverlay { content, camera })))
+            .collect()
     }
 
     fn update(
         &mut self,
         tree: &mut Tree,
         event: &Event,
-        layout: Layout<'_>,
+        layout: Layout,
         screen_cursor: mouse::Cursor,
         renderer: &Renderer,
         shell: &mut Shell<'_, Message>,
@@ -277,7 +266,7 @@ where
     fn mouse_interaction(
         &self,
         tree: &Tree,
-        layout: Layout<'_>,
+        layout: Layout,
         cursor: mouse::Cursor,
         viewport: &Rectangle,
         renderer: &Renderer,
@@ -328,7 +317,7 @@ where
                     let Some(child_tree) = tree.children.get(node_index) else {
                         continue;
                     };
-                    let Some(node_layout) = layout.children().nth(node_index) else {
+                    let Some((node_layout, _)) = layout.iter(&tree.children).nth(node_index) else {
                         continue;
                     };
                     if !node_layout.bounds().contains(position) {
@@ -342,7 +331,7 @@ where
                     {
                         return mouse::Interaction::ResizingDiagonallyDown;
                     }
-                    return node.element.as_widget().mouse_interaction(
+                    return node.element.mouse_interaction(
                         child_tree,
                         node_layout,
                         layout_cursor,
@@ -353,21 +342,6 @@ where
                 mouse::Interaction::None
             },
         )
-    }
-}
-
-impl<'a, N, P, UI, Message, Renderer, E> From<NodeGraph<'a, N, P, UI, Message, Renderer, E>>
-    for Element<'a, Message, Theme, Renderer>
-where
-    N: NodeId + 'static,
-    P: PinId + 'static,
-    E: EdgeId + 'static,
-    UI: Clone + 'static,
-    Renderer: iced_wgpu::core::renderer::Renderer + 'a + iced_wgpu::primitive::Renderer,
-    Message: 'static,
-{
-    fn from(graph: NodeGraph<'a, N, P, UI, Message, Renderer, E>) -> Self {
-        Element::new(graph)
     }
 }
 
@@ -395,30 +369,38 @@ pub(super) type PinLayout<'a, P, UI> = (usize, &'a NodePinState<P, UI>, (Point, 
 /// match resolves a single concrete `NodePinState<P, UI>`.
 fn find_pins<'a, P: 'static, UI: 'static>(
     tree: &'a Tree,
-    layout: Layout<'a>,
+    layout: Layout,
 ) -> Vec<PinLayout<'a, P, UI>> {
     let mut flat = Vec::new();
     let mut pin_index = 0;
-    inner_find_pins::<P, UI>(&mut flat, &mut pin_index, layout, tree);
+    inner_find_pins::<P, UI>(&mut flat, &mut pin_index, layout.bounds(), layout, tree);
     flat
 }
 
 fn inner_find_pins<'a, P: 'static, UI: 'static>(
     flat: &mut Vec<PinLayout<'a, P, UI>>,
     pin_index: &mut usize,
-    node_layout: Layout<'a>,
-    pin_tree: &'a Tree,
+    node_bounds: Rectangle,
+    layout: Layout,
+    tree: &'a Tree,
 ) {
-    if pin_tree.tag == tree::Tag::of::<NodePinState<P, UI>>() {
-        let pin_state = pin_tree.state.downcast_ref::<NodePinState<P, UI>>();
-        let node_bounds = node_layout.bounds();
-        let pin_positions = pin_positions(pin_state, node_bounds);
+    // A `container` and other single-child wrappers of iced carry the tag and
+    // the initial state of what they wrap, so a wrapped pin has a double above
+    // it. The pin is the innermost of such a chain.
+    let pin_tag = tree::Tag::of::<NodePinState<P, UI>>();
+    let wraps_pin = tree
+        .children
+        .first()
+        .is_some_and(|child| child.tag == pin_tag);
+    if tree.tag == pin_tag && !wraps_pin {
+        let pin_state = tree.state.downcast_ref::<NodePinState<P, UI>>();
+        let pin_positions = pin_positions(pin_state.side, layout.bounds().center(), node_bounds);
         flat.push((*pin_index, pin_state, pin_positions));
         *pin_index += 1;
     }
 
-    for child_tree in &pin_tree.children {
-        inner_find_pins::<P, UI>(flat, pin_index, node_layout, child_tree);
+    for (child_layout, child_tree) in layout.iter(&tree.children) {
+        inner_find_pins::<P, UI>(flat, pin_index, node_bounds, child_layout, child_tree);
     }
 }
 
@@ -437,17 +419,17 @@ fn orient_connection<N, P>(
     if swap { (to, from) } else { (from, to) }
 }
 
-/// Where an edge attaches to a pin, as (start, end) anchors on the node border.
+/// Where an edge attaches to a pin whose content is centered on `center`, as (start, end) anchors on the node border.
 ///
 /// Both anchors coincide for a pin on one side; a [`PinSide::Row`] pin spans the
 /// node and offers a left and a right anchor, so an edge can arrive on either
 /// side of it.
-fn pin_positions<P, UI>(state: &NodePinState<P, UI>, node_bounds: Rectangle) -> (Point, Point) {
-    let Point { x, y } = state.position;
+fn pin_positions(side: PinSide, center: Point, node_bounds: Rectangle) -> (Point, Point) {
+    let Point { x, y } = center;
     let (left, right) = (node_bounds.x, node_bounds.x + node_bounds.width);
     let (top, bottom) = (node_bounds.y, node_bounds.y + node_bounds.height);
     let both = |p: Point| (p, p);
-    match state.side {
+    match side {
         PinSide::Row => (Point::new(left, y), Point::new(right, y)),
         PinSide::Left => both(Point::new(left, y)),
         PinSide::Right => both(Point::new(right, y)),

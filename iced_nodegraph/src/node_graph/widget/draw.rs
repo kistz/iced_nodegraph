@@ -6,6 +6,7 @@
 //! [`crate::style`]; this module owns placement, culling and batching.
 
 use super::*;
+use iced_wgpu::core::Widget as _;
 use iced_widget::core::{Border, Shadow};
 
 /// Half-extent of a [`PinShape::Square`](crate::PinShape::Square) indicator, as
@@ -368,7 +369,7 @@ where
         renderer: &mut Renderer,
         theme: &Theme,
         style: &renderer::Style,
-        layout: layout::Layout<'_>,
+        layout: layout::Layout,
         cursor: mouse::Cursor,
         viewport: &Rectangle,
     ) {
@@ -447,8 +448,7 @@ where
         // edge loop, foreground and info passes all need pin positions.
         // Indexed by node index; padded so lookups never go out of bounds.
         let mut node_pins: Vec<Vec<PinLayout<'_, P, UI>>> = layout
-            .children()
-            .zip(&tree.children)
+            .iter(&tree.children)
             .map(|(node_layout, node_tree)| find_pins::<P, UI>(node_tree, node_layout))
             .collect();
         node_pins.resize_with(self.nodes.len(), Vec::new);
@@ -573,7 +573,7 @@ where
         let node_geoms: Vec<Option<NodeGeom>> = (0..self.nodes.len())
             .map(|node_index| {
                 let node = &self.nodes[node_index];
-                let node_layout = layout.children().nth(node_index)?;
+                let node_layout = layout.iter(&tree.children).nth(node_index)?.0;
                 // Gate only: a node without a tree child gets no geometry
                 // (its pins are already absent from `node_pins`).
                 let _node_tree = tree.children.get(node_index)?;
@@ -903,7 +903,7 @@ where
             let Some(node_tree) = tree.children.get(node_index) else {
                 continue;
             };
-            let Some(node_layout) = layout.children().nth(node_index) else {
+            let Some((node_layout, _)) = layout.iter(&tree.children).nth(node_index) else {
                 continue;
             };
             let Some(geom) = node_geoms[node_index].as_ref() else {
@@ -1011,7 +1011,7 @@ where
 
                         renderer.with_layer(clip_bounds, |renderer| {
                             renderer.with_translation(screen_offset, |renderer| {
-                                node.element.as_widget().draw(
+                                node.element.draw(
                                     node_tree,
                                     renderer,
                                     theme,

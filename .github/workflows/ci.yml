@@ -79,7 +79,7 @@ jobs:
       # so run them on the CPU backend - no GPU device, and 25x faster. The
       # pixel oracles are unaffected: they build `iced_wgpu::Renderer` directly.
       - name: Test (iced_nodegraph)
-        run: ICED_TEST_BACKEND=tiny-skia cargo test -p iced_nodegraph
+        run: ICED_TEST_BACKEND=vello-cpu cargo test -p iced_nodegraph
 
       # The SDF pixel tests each spin up a full wgpu device and render through
       # the software Vulkan driver. Running them in parallel oversubscribes the

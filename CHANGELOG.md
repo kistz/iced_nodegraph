@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Breaking
 
+- **Built against iced's master of December 2026.** iced gives up
+  `layout::Node` and the conversions into `Element`: `node`, `node_pin`,
+  `node_header` and `node_footer` take any widget, and a finished graph
+  becomes an element with `Widget::_boxed`.
+
 - **`PinStyle` has a `fill` field**, a `PinFill`: `ByDirection` (the default,
   a ring for an input and solid for an output, as before), `Solid` or `Ring`.
   A host which encodes something else in the fill, like whether a pin takes
@@ -398,6 +403,10 @@ selected-node look moved into `default_node_style`, leaving `GraphStyle` as what
 its name says: the canvas.
 
 ### Fixed
+
+- Links are drawn on the first frame. A pin's position was only known once an
+  event had passed through it, so a graph that had just been opened showed no
+  links until the mouse moved. It is read from the layout now.
 
 - **A touch pan drifted by the widget's screen offset.** The press captured its
   anchor in the widget's layout-absolute space while the release compared

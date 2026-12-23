@@ -104,12 +104,12 @@ pub struct Node<'a, N, P, UI, Message, Renderer> {
 pub fn node<'a, N, P, UI, Message, Renderer>(
     id: N,
     position: Point,
-    element: impl Into<Element<'a, Message, Theme, Renderer>>,
+    element: impl iced_wgpu::core::Widget<Message, Theme, Renderer> + 'a,
 ) -> Node<'a, N, P, UI, Message, Renderer> {
     Node {
         id,
         position,
-        element: element.into(),
+        element: element._boxed(),
         selected: false,
         resizable: false,
         style: None,
@@ -1054,12 +1054,6 @@ where
 
     /// The nodes' world positions paired with their content elements, in push
     /// order. Keeps the `Widget` impl's tree walks independent of `Node`'s shape.
-    pub(super) fn elements_iter(
-        &self,
-    ) -> impl Iterator<Item = (Point, &Element<'a, Message, Theme, Renderer>)> {
-        self.nodes.iter().map(|node| (node.position, &node.element))
-    }
-
     pub(super) fn elements_iter_mut(
         &mut self,
     ) -> impl Iterator<Item = (Point, &mut Element<'a, Message, Theme, Renderer>)> {

@@ -118,7 +118,7 @@ wasm check CI does not run.
 
 - `cargo fmt --all -- --check`
 - `cargo clippy -p iced_nodegraph -p iced_nodegraph_sdf --all-targets -- -D warnings`
-- `ICED_TEST_BACKEND=tiny-skia cargo test -p iced_nodegraph` (the backend is
+- `ICED_TEST_BACKEND=vello-cpu cargo test -p iced_nodegraph` (the backend is
   not optional: `iced_test::Simulator` builds a headless renderer per
   instance and never releases it, so on the GPU backend the 49 simulator
   tests exhaust the device and the run segfaults or hangs about half the

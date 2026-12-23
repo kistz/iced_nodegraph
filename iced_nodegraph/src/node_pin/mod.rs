@@ -44,10 +44,10 @@
 
 use crate::ids::PinId;
 use iced_wgpu::core::{
-    Clipboard, Layout, Shell, Widget, layout, mouse, renderer,
+    Layout, Shell, Widget, layout, mouse, renderer,
     widget::{Tree, tree},
 };
-use iced_widget::core::{Element, Event, Length, Point, Rectangle, Size, Theme};
+use iced_widget::core::{Element, Event, Length, Rectangle, Size, Theme};
 /// Default pin size when no content widget is provided.
 const DEFAULT_PIN_SIZE: Size = Size::new(50.0, 20.0);
 
@@ -223,14 +223,14 @@ where
     pub fn new(
         side: PinSide,
         pin_id: P,
-        content: impl Into<Element<'a, Message, Theme, Renderer>>,
+        content: impl iced_wgpu::core::Widget<Message, Theme, Renderer> + 'a,
     ) -> Self {
         Self {
             side,
             direction: PinDirection::Both,
             pin_id,
             user_info: (),
-            content: content.into(),
+            content: content._boxed(),
             interactions_disabled: false,
         }
     }
@@ -300,11 +300,15 @@ pub(super) struct NodePinState<P, UI> {
     pub pin_id: P,
     pub side: PinSide,
     pub direction: PinDirection,
-    pub position: Point,
     /// When true, pin cannot be dragged from or dropped onto
     pub interactions_disabled: bool,
     /// User-defined per-pin payload, surfaced to pin_style / can_connect.
     pub user_info: UI,
+}
+
+impl<P: PinId, UI, Message, Renderer: renderer::Renderer> iced_wgpu::core::widget::Meta
+    for NodePin<'_, P, UI, Message, Renderer>
+{
 }
 
 impl<'a, P, UI, Message, Renderer> Widget<Message, Theme, Renderer>
@@ -325,31 +329,21 @@ where
             pin_id: self.pin_id.clone(),
             side: self.side,
             direction: self.direction,
-            position: Point::new(0.0, 0.0),
             interactions_disabled: self.interactions_disabled,
             user_info: self.user_info.clone(),
         })
     }
 
     fn size(&self) -> Size<Length> {
-        self.content.as_widget().size()
+        self.content.size()
     }
 
-    fn layout(
-        &mut self,
-        tree: &mut Tree,
-        renderer: &Renderer,
-        limits: &layout::Limits,
-    ) -> layout::Node {
+    fn layout(&mut self, tree: &mut Tree, renderer: &Renderer, limits: &layout::Limits) {
         if let Some(content_tree) = tree.children.first_mut() {
-            let content_layout =
-                self.content
-                    .as_widget_mut()
-                    .layout(content_tree, renderer, limits);
-            let size = content_layout.size();
-            layout::Node::with_children(size, vec![content_layout])
+            self.content.layout(content_tree, renderer, limits);
+            tree.size = content_tree.size;
         } else {
-            layout::Node::new(DEFAULT_PIN_SIZE)
+            tree.size = DEFAULT_PIN_SIZE;
         }
     }
 
@@ -357,23 +351,14 @@ where
         &mut self,
         tree: &mut Tree,
         event: &Event,
-        layout: Layout<'_>,
+        layout: Layout,
         cursor: mouse::Cursor,
         renderer: &Renderer,
         shell: &mut Shell<'_, Message>,
         viewport: &Rectangle,
     ) {
-        {
-            let state = tree.state.downcast_mut::<NodePinState<P, UI>>();
-            state.pin_id = self.pin_id.clone();
-            state.side = self.side;
-            state.direction = self.direction;
-            state.position = layout.bounds().center();
-            state.interactions_disabled = self.interactions_disabled;
-            state.user_info = self.user_info.clone();
-        }
-        if let Some((child_layout, child_tree)) = layout.children().zip(&mut tree.children).next() {
-            self.content.as_widget_mut().update(
+        if let Some((child_layout, child_tree)) = layout.iter_mut(&mut tree.children).next() {
+            self.content.update(
                 child_tree,
                 event,
                 child_layout,
@@ -391,12 +376,12 @@ where
         renderer: &mut Renderer,
         theme: &Theme,
         style: &renderer::Style,
-        layout: Layout<'_>,
+        layout: Layout,
         cursor: mouse::Cursor,
         viewport: &Rectangle,
     ) {
-        if let Some((child_layout, child_tree)) = layout.children().zip(&tree.children).next() {
-            self.content.as_widget().draw(
+        if let Some((child_layout, child_tree)) = layout.iter(&tree.children).next() {
+            self.content.draw(
                 child_tree,
                 renderer,
                 theme,
@@ -411,27 +396,29 @@ where
     fn mouse_interaction(
         &self,
         tree: &Tree,
-        layout: Layout<'_>,
+        layout: Layout,
         cursor: mouse::Cursor,
         viewport: &Rectangle,
         renderer: &Renderer,
     ) -> mouse::Interaction {
-        if let Some((content_tree, content_layout)) =
-            tree.children.first().zip(layout.children().next())
-        {
-            self.content.as_widget().mouse_interaction(
-                content_tree,
-                content_layout,
-                cursor,
-                viewport,
-                renderer,
-            )
+        if let Some((content_layout, content_tree)) = layout.iter(&tree.children).next() {
+            self.content
+                .mouse_interaction(content_tree, content_layout, cursor, viewport, renderer)
         } else {
             mouse::Interaction::default()
         }
     }
 
     fn diff(&mut self, tree: &mut Tree) {
+        // The pin table is read straight from the tree when drawing, so what the
+        // host says about the pin has to be in there before the first event.
+        let state = tree.state.downcast_mut::<NodePinState<P, UI>>();
+        state.pin_id = self.pin_id.clone();
+        state.side = self.side;
+        state.direction = self.direction;
+        state.interactions_disabled = self.interactions_disabled;
+        state.user_info = self.user_info.clone();
+
         // Reconcile through `Tree::diff_children`, never by calling the content's
         // own `diff` directly: only the former compares widget tags and rebuilds
         // state whose type changed. Diffing the content directly left a stale
@@ -443,23 +430,10 @@ where
     }
 }
 
-impl<'a, P, UI, Message, Renderer> From<NodePin<'a, P, UI, Message, Renderer>>
-    for Element<'a, Message, Theme, Renderer>
-where
-    P: PinId + 'static,
-    UI: Clone + 'static,
-    Renderer: renderer::Renderer + 'a,
-    Message: 'a,
-{
-    fn from(widget: NodePin<'a, P, UI, Message, Renderer>) -> Self {
-        Element::new(widget)
-    }
-}
-
 pub fn node_pin<'a, P, Message, Renderer>(
     side: PinSide,
     pin_id: P,
-    content: impl Into<Element<'a, Message, Theme, Renderer>>,
+    content: impl iced_wgpu::core::Widget<Message, Theme, Renderer> + 'a,
 ) -> NodePin<'a, P, (), Message, Renderer>
 where
     P: PinId,
@@ -535,30 +509,35 @@ mod tests {
     /// the next access downcast it to the wrong type and panicked.
     #[test]
     fn content_tree_is_rebuilt_when_the_content_type_changes() {
-        let stateful: Element<'_, (), Theme, iced::Renderer> =
-            node_pin(PinSide::Left, 0usize, text_input("", "x")).into();
-        let mut tree = Tree::new(&stateful);
+        let mut stateful: Element<'_, (), Theme, iced::Renderer> =
+            node_pin(PinSide::Left, 0usize, text_input("", "x"))._boxed();
+        let mut tree = Tree::empty();
+        tree.diff(&mut stateful);
         let stateful_tag = tree.children[0].tag;
 
-        let stateless: Element<'_, (), Theme, iced::Renderer> =
-            node_pin(PinSide::Left, 0usize, text("y")).into();
-        assert_eq!(tree.children[0].tag, Tree::new(&stateless).children[0].tag);
-        tree.diff(stateless);
+        let mut stateless: Element<'_, (), Theme, iced::Renderer> =
+            node_pin(PinSide::Left, 0usize, text("y"))._boxed();
+        tree.diff(&mut stateless);
 
         assert_eq!(tree.children.len(), 1);
         assert_ne!(tree.children[0].tag, stateful_tag);
+
+        let mut fresh = Tree::empty();
+        fresh.diff(&mut stateless);
+        assert_eq!(tree.children[0].tag, fresh.children[0].tag);
     }
 
     /// The pin's own state survives a content change: the pin tag is the same,
     /// so only the content subtree is replaced.
     #[test]
     fn the_pin_keeps_its_own_state_across_a_content_change() {
-        let before: Element<'_, (), Theme, iced::Renderer> =
-            node_pin(PinSide::Left, 7usize, text("a")).into();
-        let mut tree = Tree::new(&before);
-        let after: Element<'_, (), Theme, iced::Renderer> =
-            node_pin(PinSide::Left, 7usize, text_input("", "b")).into();
-        tree.diff(after);
+        let mut before: Element<'_, (), Theme, iced::Renderer> =
+            node_pin(PinSide::Left, 7usize, text("a"))._boxed();
+        let mut tree = Tree::empty();
+        tree.diff(&mut before);
+        let mut after: Element<'_, (), Theme, iced::Renderer> =
+            node_pin(PinSide::Left, 7usize, text_input("", "b"))._boxed();
+        tree.diff(&mut after);
 
         assert_eq!(tree.tag, tree::Tag::of::<NodePinState<usize, ()>>());
         assert_eq!(

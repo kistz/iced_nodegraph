@@ -17,6 +17,7 @@ use iced::{Element, Length, Point, Size, Theme, Vector};
 use iced::{keyboard, mouse};
 use iced_nodegraph::{DragInfo, NodeGraph, PinRef, edge, node, pin};
 use iced_test::Simulator;
+use iced_wgpu::core::Widget as _;
 
 type Renderer = iced::Renderer;
 type Graph = NodeGraph<'static, usize, usize, (), Msg, Renderer>;
@@ -89,7 +90,7 @@ fn graph_of(
                 .resizable(resizable),
         );
     }
-    ng.into()
+    ng._boxed()
 }
 
 /// Screen center of a node body whose top-left world position is `p`.
@@ -451,10 +452,11 @@ fn in_anchor() -> Point {
     Point::new(IN_POS.x, IN_POS.y + NODE_H / 2.0)
 }
 
-fn pin_body<M: 'static>() -> iced::widget::Container<'static, M, Theme, Renderer> {
+fn pin_body<M: 'static>() -> Element<'static, M, Theme, Renderer> {
     container(text("p"))
         .width(Length::Fixed(NODE_W))
         .height(Length::Fixed(NODE_H))
+        ._boxed()
 }
 
 /// Two single-pin nodes: node 0 has a Right/Output pin, node 1 a Left/Input pin.
@@ -479,7 +481,7 @@ fn pin_graph(connect_ok: bool, seed_edge: bool) -> Element<'static, Msg, Theme, 
     if seed_edge {
         ng.push_edge(edge!(PinRef::new(0, 0), PinRef::new(1, 0)));
     }
-    ng.into()
+    ng._boxed()
 }
 
 #[test]
@@ -581,7 +583,7 @@ fn cutting_an_edge_reports_its_host_id() {
     ));
     ng.push_edge(edge!(PinRef::new(0, 0), PinRef::new(1, 0), "wire-7"));
 
-    let mut ui = Simulator::new(Element::from(ng));
+    let mut ui = Simulator::new(ng._boxed());
     let mid = Point::new((out_anchor().x + in_anchor().x) / 2.0, out_anchor().y);
     ui.point_at(mid);
     ui.simulate([
@@ -613,7 +615,7 @@ fn camera_graph() -> Element<'static, Msg, Theme, Renderer> {
             .width(Length::Fixed(NODE_W))
             .height(Length::Fixed(NODE_H)),
     ));
-    ng.into()
+    ng._boxed()
 }
 
 fn last_camera(msgs: &[Msg]) -> Option<(Point, f32)> {
@@ -750,7 +752,7 @@ fn rewire_graph() -> Element<'static, Msg, Theme, Renderer> {
         pin!(Left, 0usize, pin_body::<_>(), Input),
     ));
     ng.push_edge(edge!(PinRef::new(0, 0), PinRef::new(1, 0)));
-    ng.into()
+    ng._boxed()
 }
 
 #[test]
@@ -836,7 +838,7 @@ fn default_rejects_second_edge_to_occupied_input() {
         pin!(Right, 0usize, pin_body::<_>(), Output),
     ));
     ng.push_edge(edge!(PinRef::new(0, 0), PinRef::new(1, 0)));
-    let mut ui = Simulator::new(Element::from(ng));
+    let mut ui = Simulator::new(ng._boxed());
 
     let from = Point::new(OUT_POS.x + NODE_W, 300.0 + NODE_H / 2.0); // node 2 right pin
     drag(&mut ui, from, in_anchor());
@@ -883,7 +885,7 @@ fn occlusion_graph() -> Element<'static, Msg, Theme, Renderer> {
             .width(Length::Fixed(NODE_W))
             .height(Length::Fixed(NODE_H)),
     ));
-    ng.into()
+    ng._boxed()
 }
 
 #[test]
@@ -938,10 +940,10 @@ fn overlaid_graph() -> Element<'static, Msg, Theme, Renderer> {
             .width(Length::Fixed(NODE_W))
             .height(Length::Fixed(NODE_H)),
     ));
-    let graph: Element<'static, Msg, Theme, Renderer> = ng.into();
+    let graph: Element<'static, Msg, Theme, Renderer> = ng._boxed();
     let overlay =
         iced::widget::opaque(container(text("")).width(Length::Fill).height(Length::Fill));
-    iced::widget::stack![graph, overlay].into()
+    iced::widget::stack![graph, overlay]._boxed()
 }
 
 #[test]
@@ -982,7 +984,7 @@ fn click_on_button_in_node_routes_to_button_not_node() {
             .height(Length::Fixed(30.0))
             .on_press(Msg::Button),
     ));
-    let mut ui = Simulator::new(Element::from(ng));
+    let mut ui = Simulator::new(ng._boxed());
 
     click(&mut ui, Point::new(140.0, 115.0)); // inside the button
 
@@ -1014,10 +1016,10 @@ fn backspace_in_focused_text_input_does_not_delete_node() {
             .width(Length::Fixed(120.0))
             .on_input(Msg::Input),
     ));
-    let mut ui = Simulator::new(Element::from(ng));
+    let mut ui = Simulator::new(ng._boxed());
 
-    // Focus the input, then select the node via Ctrl+A (handled by the graph
-    // before children), then Backspace.
+    // Focus the input, then Ctrl+A (which marks the text in the input as well
+    // as the node), then Backspace.
     click(&mut ui, Point::new(150.0, 115.0));
     ui.simulate([key_pressed(keyboard::Key::Character("a".into()), cmd())]);
     ui.simulate([key_pressed(
@@ -1031,8 +1033,9 @@ fn backspace_in_focused_text_input_does_not_delete_node() {
         "Backspace in a focused text_input must not delete the node: {msgs:?}",
     );
     assert!(
-        msgs.iter().any(|m| matches!(m, Msg::Input(s) if s == "ab")),
-        "the focused text_input should have consumed Backspace (abc -> ab): {msgs:?}",
+        msgs.iter()
+            .any(|m| matches!(m, Msg::Input(s) if s.is_empty())),
+        "the focused text_input should have consumed Ctrl+A and Backspace: {msgs:?}",
     );
 }
 
@@ -1080,7 +1083,7 @@ fn output_to_output_does_not_connect() {
         IN_POS,
         pin!(Left, 0usize, pin_body::<_>(), Output),
     ));
-    let mut ui = Simulator::new(Element::from(ng));
+    let mut ui = Simulator::new(ng._boxed());
 
     drag(&mut ui, out_anchor(), in_anchor());
 
@@ -1104,7 +1107,7 @@ fn cannot_connect_pin_to_itself() {
         OUT_POS,
         pin!(Right, 0usize, pin_body::<_>(), Output),
     ));
-    let mut ui = Simulator::new(Element::from(ng));
+    let mut ui = Simulator::new(ng._boxed());
 
     let a = out_anchor();
     ui.point_at(a);
@@ -1192,7 +1195,7 @@ fn zoomed_pin_graph(seed_edge: bool) -> Element<'static, Msg, Theme, Renderer> {
     if seed_edge {
         ng.push_edge(edge!(PinRef::new(0, 0), PinRef::new(1, 0)));
     }
-    ng.into()
+    ng._boxed()
 }
 
 #[test]
@@ -1379,14 +1382,14 @@ fn snapshot_node_graph() -> Element<'static, Msg, Theme, Renderer> {
         });
     // Centered: 1024x768 -> node spans (432,344)..(592,424).
     ng.push_node(node(0usize, Point::new(432.0, 344.0), body));
-    ng.into()
+    ng._boxed()
 }
 
 /// Removes a golden and the backend-suffixed variants iced_test may have
-/// written (`-wgpu`, `-tiny-skia`), so each run starts from a clean reference.
+/// written (`-wgpu`, `-vello_cpu`), so each run starts from a clean reference.
 fn clear_golden(stem: &str) {
     let dir = std::env::temp_dir();
-    for suffix in ["", "-wgpu", "-tiny-skia"] {
+    for suffix in ["", "-wgpu", "-vello_cpu"] {
         let _ = std::fs::remove_file(dir.join(format!("{stem}{suffix}.png")));
     }
 }
@@ -1453,7 +1456,7 @@ fn pin_press_without_on_connect_falls_through_to_selection() {
         IN_POS,
         pin!(Left, 0usize, pin_body::<_>(), Input),
     ));
-    let mut ui = Simulator::new(Element::from(ng));
+    let mut ui = Simulator::new(ng._boxed());
 
     // Just inside node 0's right edge: within PIN_CLICK_THRESHOLD of the pin, yet
     // still over the body, so a blocked edge drag falls through to body selection.

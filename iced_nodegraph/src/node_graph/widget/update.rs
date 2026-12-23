@@ -11,6 +11,7 @@ use crate::node_graph::camera::Camera2D;
 use crate::node_graph::euclid::{WorldRect, WorldSize};
 use crate::node_graph::input::KeyAction;
 use crate::node_graph::{EDGE_CUT_THRESHOLD, FocusOptions, FocusTarget, PIN_CLICK_THRESHOLD};
+use iced_wgpu::core::Widget as _;
 use iced_widget::core::{touch, window};
 use std::collections::HashSet;
 
@@ -32,9 +33,9 @@ const TOUCH_TAP_MAX_SECS: f32 = 0.3;
 /// = &mut *ctx;`) so disjoint field borrows preserve the inline borrow
 /// choreography of the original single-function form (`tree.state` vs
 /// `tree.children` vs `shell`).
-struct UpdateCtx<'a, 'b, 'm, Message> {
+struct UpdateCtx<'a, 'm, Message> {
     tree: &'a mut Tree,
-    layout: Layout<'b>,
+    layout: Layout,
     event: &'a Event,
     world_cursor: mouse::Cursor,
     screen_cursor: mouse::Cursor,
@@ -55,7 +56,7 @@ where
         &mut self,
         tree: &mut Tree,
         event: &Event,
-        layout: Layout<'_>,
+        layout: Layout,
         screen_cursor: mouse::Cursor,
         renderer: &Renderer,
         shell: &mut Shell<'_, Message>,
@@ -121,7 +122,9 @@ where
             && state.last_focus_seq != Some(*seq)
         {
             state.last_focus_seq = Some(*seq);
-            if let Some(world_aabb) = resolve_focus_target(self, layout, state, target) {
+            if let Some(world_aabb) =
+                resolve_focus_target(self, &tree.children, layout, state, target)
+            {
                 self.begin_focus(state, world_aabb, layout.bounds().size(), opts, shell);
             }
         }
@@ -435,13 +438,12 @@ where
                             continue;
                         };
                         let element = &mut node.element;
-                        let Some(child_tree) = ctx.tree.children.get_mut(node_index) else {
+                        let Some((child_layout, child_tree)) =
+                            layout.iter_mut(&mut ctx.tree.children).nth(node_index)
+                        else {
                             continue;
                         };
-                        let Some(child_layout) = layout.children().nth(node_index) else {
-                            continue;
-                        };
-                        element.as_widget_mut().update(
+                        element.update(
                             child_tree,
                             event,
                             child_layout,
@@ -511,8 +513,13 @@ where
                         // across it would conflict with every handler call.
                         let state = ctx.tree.state.downcast_mut::<NodeGraphState>();
                         if let Some(target) = frame_target
-                            && let Some(world_aabb) =
-                                resolve_focus_target(self, layout, state, &target)
+                            && let Some(world_aabb) = resolve_focus_target(
+                                self,
+                                &ctx.tree.children,
+                                layout,
+                                state,
+                                &target,
+                            )
                         {
                             self.begin_focus(
                                 state,
@@ -563,7 +570,7 @@ where
         shell: &mut Shell<'_, Message>,
     ) -> Option<(Event, mouse::Cursor)> {
         match *event {
-            touch::Event::FingerPressed { id, position } => {
+            touch::Event::FingerPressed { id, position, .. } => {
                 if let Some(entry) = state.fingers.iter_mut().find(|(f, _)| *f == id) {
                     entry.1 = position;
                     return None;
@@ -593,7 +600,7 @@ where
                     _ => None,
                 }
             }
-            touch::Event::FingerMoved { id, position } => {
+            touch::Event::FingerMoved { id, position, .. } => {
                 let index = state.fingers.iter().position(|(f, _)| *f == id)?;
                 if state.fingers.len() == 1 {
                     state.fingers[0].1 = position;
@@ -648,8 +655,8 @@ where
                 }
                 None
             }
-            touch::Event::FingerLifted { id, position }
-            | touch::Event::FingerLost { id, position } => {
+            touch::Event::FingerLifted { id, position, .. }
+            | touch::Event::FingerLost { id, position, .. } => {
                 state.fingers.retain(|(f, _)| *f != id);
                 if !state.fingers.is_empty() {
                     return None;
@@ -689,7 +696,7 @@ where
 
     /// Handles an in-progress edge-cutting drag: extends the cut trail on cursor
     /// move and commits every pending cut on release.
-    fn handle_edge_cutting(&self, ctx: &mut UpdateCtx<'_, '_, '_, Message>) {
+    fn handle_edge_cutting(&self, ctx: &mut UpdateCtx<'_, '_, Message>) {
         let UpdateCtx {
             tree,
             layout,
@@ -802,7 +809,7 @@ where
 
     /// Handles an in-progress graph pan: commits the camera offset on
     /// right-button release.
-    fn handle_graph_pan(&self, ctx: &mut UpdateCtx<'_, '_, '_, Message>, origin: WorldPoint) {
+    fn handle_graph_pan(&self, ctx: &mut UpdateCtx<'_, '_, Message>, origin: WorldPoint) {
         let UpdateCtx {
             tree,
             event,
@@ -837,7 +844,7 @@ where
     /// release (a motionless press+release is a click, not a move).
     fn handle_node_drag(
         &self,
-        ctx: &mut UpdateCtx<'_, '_, '_, Message>,
+        ctx: &mut UpdateCtx<'_, '_, Message>,
         node_index: usize,
         origin: LayoutPoint,
     ) {
@@ -899,7 +906,7 @@ where
     /// gesture that never moved the node.
     fn handle_resize(
         &self,
-        ctx: &mut UpdateCtx<'_, '_, '_, Message>,
+        ctx: &mut UpdateCtx<'_, '_, Message>,
         node_index: usize,
         origin: LayoutPoint,
         start: Size,
@@ -948,7 +955,7 @@ where
     /// targets and fires `on_connect` immediately on snap (plug behavior).
     fn handle_edge_drag(
         &self,
-        ctx: &mut UpdateCtx<'_, '_, '_, Message>,
+        ctx: &mut UpdateCtx<'_, '_, Message>,
         from_node: usize,
         from_pin: usize,
     ) {
@@ -977,7 +984,7 @@ where
 
                     // Check all pins for proximity and validity (use SNAP_THRESHOLD to enter)
                     for (node_index, (node_layout, node_tree)) in
-                        layout.children().zip(&tree.children).enumerate()
+                        layout.iter(&tree.children).enumerate()
                     {
                         for (pin_index, pin_state, (a, b)) in
                             find_pins::<P, UI>(node_tree, node_layout)
@@ -1057,7 +1064,7 @@ where
     /// (`UNSNAP_THRESHOLD`) fires `on_disconnect` and falls back to `Edge`.
     fn handle_edge_over(
         &self,
-        ctx: &mut UpdateCtx<'_, '_, '_, Message>,
+        ctx: &mut UpdateCtx<'_, '_, Message>,
         from_node: usize,
         from_pin: usize,
         to_node: usize,
@@ -1086,7 +1093,7 @@ where
                     let mut to_dir: Option<PinDirection> = None;
 
                     for (node_index, (node_layout, node_tree)) in
-                        layout.children().zip(&tree.children).enumerate()
+                        layout.iter(&tree.children).enumerate()
                     {
                         for (pin_index, pin_state, (a, b)) in
                             find_pins::<P, UI>(node_tree, node_layout)
@@ -1156,7 +1163,7 @@ where
 
     /// Handles an in-progress selection box: tracks the moving corner and
     /// commits the intersecting set on release (Shift adds to the selection).
-    fn handle_selection_box(&self, ctx: &mut UpdateCtx<'_, '_, '_, Message>, start: LayoutPoint) {
+    fn handle_selection_box(&self, ctx: &mut UpdateCtx<'_, '_, Message>, start: LayoutPoint) {
         let UpdateCtx {
             tree,
             layout,
@@ -1188,7 +1195,9 @@ where
                     } else {
                         HashSet::new()
                     };
-                    for (node_index, node_layout) in layout.children().enumerate() {
+                    for (node_index, node_layout) in
+                        layout.iter(&tree.children).map(|(l, _)| l).enumerate()
+                    {
                         if rects_intersect(&selection_rect, &node_layout.bounds()) {
                             selected.insert(node_index);
                         }
@@ -1213,7 +1222,7 @@ where
 
     /// Handles an in-progress group move: reports one shared delta for every
     /// selected node on release.
-    fn handle_group_move(&self, ctx: &mut UpdateCtx<'_, '_, '_, Message>, origin: LayoutPoint) {
+    fn handle_group_move(&self, ctx: &mut UpdateCtx<'_, '_, Message>, origin: LayoutPoint) {
         let UpdateCtx {
             tree,
             event,
@@ -1260,7 +1269,7 @@ where
     ///
     /// This holds every `Dragging::None -> *` transition of the left button;
     /// in-progress transitions live in the `handle_*` methods above.
-    fn handle_left_press(&self, ctx: &mut UpdateCtx<'_, '_, '_, Message>, z_indices: &[usize]) {
+    fn handle_left_press(&self, ctx: &mut UpdateCtx<'_, '_, Message>, z_indices: &[usize]) {
         // Multi-select-modifier+drag from an occupied pin forks a NEW edge
         // instead of unplugging the existing one.
         let state = ctx.tree.state.downcast_mut::<NodeGraphState>();
@@ -1298,7 +1307,7 @@ where
 
     /// Cuts the first edge within `EDGE_CUT_THRESHOLD` of the cursor
     /// (Command+Click edge cut). Returns whether a cut consumed the press.
-    fn try_cut_edge_at_cursor(&self, ctx: &mut UpdateCtx<'_, '_, '_, Message>) -> bool {
+    fn try_cut_edge_at_cursor(&self, ctx: &mut UpdateCtx<'_, '_, Message>) -> bool {
         let UpdateCtx {
             tree,
             layout,
@@ -1371,12 +1380,12 @@ where
     /// consumed the press.
     fn try_press_node(
         &self,
-        ctx: &mut UpdateCtx<'_, '_, '_, Message>,
+        ctx: &mut UpdateCtx<'_, '_, Message>,
         node_index: usize,
         cursor_position: Point,
         multi_select_held: bool,
     ) -> bool {
-        let Some(node_layout) = ctx.layout.children().nth(node_index) else {
+        let Some((node_layout, _)) = ctx.layout.iter(&ctx.tree.children).nth(node_index) else {
             return false;
         };
         let Some(node_tree) = ctx.tree.children.get(node_index) else {
@@ -1482,7 +1491,7 @@ where
     /// be resolved (caller then tries the next edge).
     fn try_start_unplug(
         &self,
-        ctx: &mut UpdateCtx<'_, '_, '_, Message>,
+        ctx: &mut UpdateCtx<'_, '_, Message>,
         anchor: &PinRef<N, P>,
         edge: (&PinRef<N, P>, &PinRef<N, P>),
         grabbed: (usize, usize),
@@ -1527,7 +1536,7 @@ where
     /// wired (without it a dropped edge cannot persist).
     fn try_start_edge_drag(
         &self,
-        ctx: &mut UpdateCtx<'_, '_, '_, Message>,
+        ctx: &mut UpdateCtx<'_, '_, Message>,
         node_index: usize,
         pin_index: usize,
         pin_id: &P,
@@ -1566,7 +1575,7 @@ where
     /// the corner is plain node body.
     fn try_start_resize(
         &self,
-        ctx: &mut UpdateCtx<'_, '_, '_, Message>,
+        ctx: &mut UpdateCtx<'_, '_, Message>,
         node_index: usize,
         cursor_position: Point,
         bounds: Rectangle,
@@ -1591,7 +1600,7 @@ where
     /// matching drag (`Node` or `GroupMove`, gated on `on_move` being wired).
     fn select_or_drag_node(
         &self,
-        ctx: &mut UpdateCtx<'_, '_, '_, Message>,
+        ctx: &mut UpdateCtx<'_, '_, Message>,
         node_index: usize,
         cursor_position: Point,
     ) {
@@ -1678,7 +1687,7 @@ where
 
     /// Starts the empty-space press interaction: edge-cutting with COMMAND
     /// held, a selection box otherwise (Shift keeps the current selection).
-    fn start_selection_box_or_cut(&self, ctx: &mut UpdateCtx<'_, '_, '_, Message>) {
+    fn start_selection_box_or_cut(&self, ctx: &mut UpdateCtx<'_, '_, Message>) {
         let UpdateCtx {
             tree,
             world_cursor,
@@ -1730,7 +1739,7 @@ where
     }
 
     /// Starts a graph pan from a press of the keymap's pan button.
-    fn handle_pan_press(&self, ctx: &mut UpdateCtx<'_, '_, '_, Message>) {
+    fn handle_pan_press(&self, ctx: &mut UpdateCtx<'_, '_, Message>) {
         let UpdateCtx {
             tree,
             screen_cursor,
@@ -1820,7 +1829,8 @@ where
 /// with nothing to union is empty, `Nodes`/`Edges` union whatever resolves.
 fn resolve_focus_target<N, P, E, UI, Message, Renderer>(
     graph: &NodeGraph<'_, N, P, UI, Message, Renderer, E>,
-    layout: Layout<'_>,
+    trees: &[Tree],
+    layout: Layout,
     state: &NodeGraphState,
     target: &FocusTarget<N, E>,
 ) -> Option<WorldRect>
@@ -1836,7 +1846,7 @@ where
     // works in world coordinates, so every rect folds the origin back out
     // through the camera's single conversion.
     let node_rect = |index: usize| -> Option<WorldRect> {
-        let b = layout.children().nth(index)?.bounds();
+        let b = layout.iter(trees).nth(index)?.0.bounds();
         let origin = state.camera.layout_to_world(LayoutPoint::new(b.x, b.y));
         Some(WorldRect::new(origin, WorldSize::new(b.width, b.height)))
     };
@@ -1891,7 +1901,7 @@ where
 fn compute_valid_targets<N, P, UI, Message, Renderer, E>(
     graph: &NodeGraph<'_, N, P, UI, Message, Renderer, E>,
     tree: &Tree,
-    layout: Layout<'_>,
+    layout: Layout,
     from_node: usize,
     from_pin: usize,
     excluded_edge: Option<(&PinRef<N, P>, &PinRef<N, P>)>,
@@ -1907,12 +1917,15 @@ where
 
     // Get the source pin state for validation.
     let from_pin_state = tree.children.get(from_node).and_then(|node_tree| {
-        layout.children().nth(from_node).and_then(|node_layout| {
-            find_pins::<P, UI>(node_tree, node_layout)
-                .into_iter()
-                .nth(from_pin)
-                .map(|(_, state, _)| state.clone())
-        })
+        layout
+            .iter(&tree.children)
+            .nth(from_node)
+            .and_then(|(node_layout, _)| {
+                find_pins::<P, UI>(node_tree, node_layout)
+                    .into_iter()
+                    .nth(from_pin)
+                    .map(|(_, state, _)| state.clone())
+            })
     });
 
     let Some(from_state) = from_pin_state else {
@@ -1938,8 +1951,7 @@ where
     let is_occupied = |node_id: &N, pin_id: &P| occupied.contains(&(node_id, pin_id));
 
     // Iterate all pins in all nodes
-    for (node_index, (node_layout, node_tree)) in layout.children().zip(&tree.children).enumerate()
-    {
+    for (node_index, (node_layout, node_tree)) in layout.iter(&tree.children).enumerate() {
         for (pin_index, pin_state, _) in find_pins::<P, UI>(node_tree, node_layout) {
             // Skip source pin
             if node_index == from_node && pin_index == from_pin {
@@ -1997,12 +2009,12 @@ where
 /// can hold its `tree.state` borrow across the lookup.
 fn pin_by_id<P: PinId + 'static, UI: 'static>(
     node_trees: &[Tree],
-    layout: Layout<'_>,
+    layout: Layout,
     node_index: usize,
     pin_id: &P,
 ) -> Option<(usize, (Point, Point), PinSide)> {
     let node_tree = node_trees.get(node_index)?;
-    let node_layout = layout.children().nth(node_index)?;
+    let node_layout = layout.iter(node_trees).nth(node_index)?.0;
     find_pins::<P, UI>(node_tree, node_layout)
         .iter()
         .find(|(_, state, _)| state.pin_id == *pin_id)
